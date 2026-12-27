@@ -1,0 +1,154 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rowing log</title>
+<meta name="claude:search" content="A rowing training diary. Log water, erg, gym and recovery, with erg predictions, and see weekly kilometres, core minutes and a training load flag.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Young+Serif&display=swap">
+<style>
+:root{color-scheme:light;--bg:#eaf3f4;--card:#fff;--ink:#0b2340;--mute:#52667a;--line:#c5d8dc;--on:#fff;--acc:#0b2340;--flag:#b8243f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#07172a;--card:#102641;--ink:#eaf5f6;--mute:#9fb6c8;--line:#294764;--on:#07172a;--acc:#8fdbe0;--flag:#ff8a9e}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#07172a;--card:#102641;--ink:#eaf5f6;--mute:#9fb6c8;--line:#294764;--on:#07172a;--acc:#8fdbe0;--flag:#ff8a9e}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem 1rem 6rem}
+header{background:#0b2340 repeating-linear-gradient(172deg,transparent 0 22px,#ffffff14 22px 25px);color:#fff;border-radius:20px;padding:1.2rem}
+h1,h2{font-family:'Young Serif',Georgia,serif;font-weight:400;margin:0 0 .5rem}
+h2{font-size:1.15rem}
+.big{display:flex;gap:1.5rem}.big b{display:block;font:2rem 'Young Serif',Georgia,serif}
+form,section{background:var(--card);border-radius:16px;padding:1rem;margin-top:1rem}
+label{display:block;margin-bottom:.7rem}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.55rem;min-width:0}
+label>input:not([type=checkbox]),label>select{display:block;width:100%}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(4.5rem,1fr));gap:.4rem;margin-bottom:.6rem}
+.row input{width:100%}.row .wide{grid-column:1/-1}
+button{cursor:pointer}
+.save,[aria-pressed=true]{background:var(--acc);color:var(--on)}
+.save{width:100%}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:.3rem;padding:.5rem .5rem calc(.5rem + env(safe-area-inset-bottom,0px));background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;padding:.6rem 0;font-size:.72rem}
+#tips p{border-bottom:1px solid var(--line);padding-bottom:.7rem}
+li{display:flex;justify-content:space-between;align-items:start;gap:.5rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
+ul{list-style:none;margin:0;padding:0}
+.mute{color:var(--mute)}.flag{color:var(--flag);font-weight:600}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><h2>Last 7 days</h2><div id="stats" aria-live="polite"></div></header>
+<p id="msg"></p>
+<section id="tips"><h2>Coach’s notes</h2><div id="notes"></div><h2>Erg predictions</h2><div id="pred"></div><label>Import a Concept2 or Garmin CSV file<input type="file" id="imp" accept=".csv,text/csv"></label><p id="impMsg" role="status" class="mute">Imports count as UT2 until you tap “Make hard”.</p></section>
+<form id="f"></form>
+<section id="footage" hidden><h2>Water footage</h2><label>Add a video<input type="file" id="vid" accept="video/*"></label><p id="vidMsg" role="status" class="mute">Videos stay on this phone, in this browser. Keep the originals too.</p><div id="vids"></div></section>
+<section id="logbox"><h2>Your log</h2><ul id="list"></ul></section>
+<p class="mute">Saved only in this browser. A diary, not medical advice: if something hurts or you feel run down, talk to your coach, a physio or a doctor.</p>
+</main>
+<nav></nav>
+<script>
+const KEY='rowlog';let data=[],tab='Home';
+try{data=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+const $=s=>document.querySelector(s);
+const iso=(d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const ago=s=>Math.round((new Date(iso())-new Date(s))/864e5);
+const inp=(n,l,x='')=>`<label>${l}<input name="${n}" ${x}></label>`;
+const sel=(n,l,o)=>`<label>${l}<select name="${n}">${o.map(v=>`<option>${v}</option>`).join('')}</select></label>`;
+const tick=(n,l)=>`<label><input type="checkbox" name="${n}"> ${l}</label>`;
+const feel=sel('effort','How hard did it feel? (1 to 10)',[1,2,3,4,5,6,7,8,9,10])+inp('note','How did it feel?');
+const core=tick('core','Did core')+`<div id="coreBox" hidden>${inp('coreMins','Core minutes','type="number" min="1" inputmode="numeric"')}</div>`;
+const cell=(k,p,c='')=>`<input data-k="${k}" placeholder="${p}" aria-label="${p}" class="${c}">`;
+const rows={Water:()=>cell('sets','Sets')+cell('piece','Distance or time')+cell('rate','Rate'),
+Gym:()=>cell('ex','Exercise','wide')+cell('sets','Sets')+cell('reps','Reps')+cell('kg','kg')};
+const lines=(t,l)=>`<div id="${t}Box"><div id="rows"><div class="row">${rows[t]()}</div></div><p><button type="button" id="add">${l}</button></p></div>`;
+const forms={
+Water:sel('boat','Boat',['1x','2x','2-','4x','4-','4+','8+'])+inp('km','Total km','type="number" step="0.1" min="0.1" inputmode="decimal" required')+sel('kind','Session',['UT2','Work'])+lines('Water','Add another piece')+tick('tech','Did tech')+inp('hr','Average heart rate','type="number" inputmode="numeric"')+feel,
+Erg:sel('kind','Session',['UT2','Hard'])+inp('piece','What was it?','placeholder="3 x 3k" required')+inp('rest','Rest','placeholder="9 min"')+inp('split','Split per 500m','placeholder="2:05"')+inp('km','Total km (needed for timed pieces)','type="number" step="0.1" inputmode="decimal"')+inp('hr','Average heart rate','type="number" inputmode="numeric"')+`<div id="rateBox">${inp('rate','Rate','type="number" inputmode="numeric"')}</div>`+core+feel,
+Gym:lines('Gym','Add exercise')+core+feel,
+Other:inp('kind','Activity','value="Ballet" required')+inp('mins','Minutes','type="number" min="1" inputmode="numeric"')+feel,
+Morning:['sleep:Sleep quality (5 is great)','sore:Soreness (5 is very sore)','energy:Energy (5 is high)'].map(s=>sel(...s.split(':'),[3,1,2,4,5])).join('')+sel('ill','Any illness?',['No','Cold','Chest or flu','Stomach bug','Other'])};
+function text(e){const k=e.type;
+if(k==='Water')return `${e.boat}, ${e.km} km, ${e.kind}${e.kind==='Work'?' ('+e.rows.map(r=>`${r.sets} x ${r.piece} r${r.rate}`).join('; ')+')':''}${e.tech?', tech':''}`;
+if(k==='Erg')return `${e.kind} erg: ${e.piece}, rest ${e.rest||'none'}, split ${e.split||'?'}${e.kind==='Hard'&&e.rate?', r'+e.rate:''}`;
+if(k==='Gym')return 'Gym: '+e.rows.map(r=>`${r.ex} ${r.sets}x${r.reps} ${r.kg?r.kg+'kg':''}`).join('; ');
+if(k==='Morning')return `Morning: sleep ${e.sleep}, soreness ${e.sore}, energy ${e.energy}${e.ill&&e.ill!=='No'?', ill: '+e.ill:''}`;
+return `${e.kind||k} ${e.mins||''} ${e.mins?'min':''}`}
+const training=e=>!['Food','Morning','food','morning'].includes(e.type);
+function draw(){
+const t=data.filter(training),w=t.filter(e=>ago(e.date)<7),sum=(a,f)=>a.reduce((s,e)=>s+(Number(f(e))||0),0);
+$('#stats').innerHTML=`<div class="big"><span><b>${+sum(w,kmOf).toFixed(1)}</b>km</span><span><b>${w.length}</b>sessions</span><span><b>${sum(w,e=>e.core?e.coreMins:e.kind==='Core'?e.mins:0)}</b>core min</span></div>`;
+const old=t.filter(e=>ago(e.date)>=7&&ago(e.date)<28),km=sum(w,kmOf),usual=sum(old,kmOf)/3,hard=w.filter(isHard).length,usualHard=old.filter(isHard).length/3;
+let m='After about four weeks of logs, this compares your week with your usual.',bad=false;
+if(usual&&t.some(e=>ago(e.date)>=27)){const r=km/usual;bad=r>1.3||hard>=usualHard+2;m=bad?`Big week: ${hard} hard sessions and ${km.toFixed(0)} km, well up on usual. Consider an easier day.`:r<.7?'Lighter week than usual. Fine if planned.':'Distance and hard sessions are close to your usual.'}
+const am=data.find(e=>e.type==='Morning'&&e.date===iso());
+if(am&&(am.sore>=4||am.energy<=2||am.sleep<=2)){bad=true;m+=' Your check-in suggests going gently today.'}
+if(am&&am.ill&&am.ill!=='No'){bad=true;m='You logged illness. Prioritise rest, don’t train hard with a fever or chest symptoms, and see a doctor if it’s bad or lingers.'}
+$('#msg').textContent=m;$('#msg').className=bad?'flag':'mute';
+$('#pred').innerHTML=predict();
+$('#notes').innerHTML=coach(w,old).map(x=>`<p>${x}</p>`).join('');
+const ul=$('#list');ul.textContent=data.length?'':'Nothing yet. Save your first entry above.';
+data.filter(e=>training(e)||e.type==='Morning').reverse().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30).forEach(e=>{
+const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');let sure;
+s.textContent=e.date.slice(5).split('-').reverse().join('/')+' '+text(e)+(training(e)?`${e.hr?', HR '+e.hr:''}${e.effort?'. Effort '+e.effort:''}${e.core?', core '+(e.coreMins||'?')+' min':''}. ${e.note||''}`:'');
+b.textContent='Delete';b.onclick=()=>{if(!sure){sure=1;b.textContent='Sure?';return}data.splice(data.indexOf(e),1);store();draw()};
+li.append(s,b);if(e.imp&&e.type!=='Other'){const h=document.createElement('button');h.textContent=isHard(e)?'Make UT2':'Make hard';h.onclick=()=>{e.kind=isHard(e)?'UT2':e.type==='Erg'?'Hard':'Work';if(e.type==='Water')e.rows=e.rows||[];store();draw()};li.append(h)}ul.append(li)})}
+function csv(t){const out=[[]];let c='',q=false;for(let i=0;i<t.length;i++){const x=t[i];if(q){if(x!=='"')c+=x;else if(t[i+1]==='"'){c+='"';i++}else q=false}else if(x==='"')q=true;else if(x===','){out.at(-1).push(c);c=''}else if(x==='\n'){out.at(-1).push(c.replace(/\r$/,''));out.push([]);c=''}else c+=x}out.at(-1).push(c);return out}
+$('#imp').onchange=async ev=>{const file=ev.target.files[0];if(!file)return;const [head,...body]=csv((await file.text()).replace(/^\uFEFF/,''));let n=0;
+body.forEach(r=>{const o=Object.fromEntries(head.map((h,i)=>[h.trim(),(r[i]||'').trim()])),date=(o.Date||'').slice(0,10);if(!/^\d{4}-\d\d-\d\d$/.test(date))return;
+const id=r.join('|');if(data.some(e=>e.imp===id))return;let e;
+if('Work Distance' in o){const m=+o['Work Distance'];e={type:'Erg',kind:'UT2',piece:+o['Rest Time (Seconds)']?o.Description:m+'m',km:m/1000,split:o.Pace,rate:o['Stroke Rate/Cadence'],hr:o['Avg Heart Rate'],rows:[]}}
+else if('Activity Type' in o){let d=parseFloat((o.Distance||'').replace(/,/g,''))||0;if(d>100)d/=1000;const a=o['Activity Type'],hr=o['Avg HR'];e=/indoor row/i.test(a)?{type:'Erg',kind:'UT2',piece:Math.round(d*1000)+'m',km:d,hr,rows:[]}:/row/i.test(a)?{type:'Water',kind:'UT2',boat:'Boat not set',km:d,hr,rows:[]}:{type:'Other',kind:a,hr}}
+if(e){data.push({...e,date,imp:id});n++}});
+store();draw();$('#impMsg').textContent=failed?'Could not save on this device.':n?`Imported ${n} sessions. Check the distances, and mark the hard ones.`:'No new sessions found in that file.';ev.target.value=''};
+function dist(s){const m=/(?:(\d+)\s*x\s*)?(\d+(?:\.\d+)?)\s*(km|k|m)\b/i.exec(s||'');return m?(m[1]||1)*(m[3].toLowerCase()==='m'?m[2]/1000:+m[2]):0}
+function kmOf(e){return +e.km||(e.type==='Erg'?dist(e.piece):0)}
+function isHard(e){return e.kind==='Hard'||e.kind==='Work'}
+function coach(w,old){const out=[],mins=a=>a.reduce((s,e)=>s+(e.core?+e.coreMins||0:0),0);
+if(w.length)out.push(`You’ve logged ${w.length} sessions this week. ${mins(w)>mins(old)/3?'Core is up on usual, nice.':'Core could use attention: try adding 10 minutes after one session.'}`);
+const best={},alias={squat:'backsquat',bench:'benchpress',shoulderpress:'overheadpress',benchrow:'benchpull',barbellrow:'benchpull'};
+data.forEach(e=>{if(e.type!=='Gym')return;e.rows.forEach(r=>{let n=(r.ex||'').toLowerCase().replace(/[^a-z]/g,'').replace(/s$/,'');n=alias[n]||n;const v=r.kg*(1+Math.min(+r.reps||1,12)/30);if(v)best[n]=Math.max(best[n]||0,v)})});
+const lifts={deadlift:[1,'deadlift','hamstrings, glutes or lower back'],backsquat:[.83,'back squat','quads or glutes'],frontsquat:[.68,'front squat','quads or upper back'],benchpress:[.55,'bench press','chest or triceps'],benchpull:[.55,'row','upper back'],overheadpress:[.35,'overhead press','shoulders']};
+const have=Object.keys(lifts).filter(n=>best[n]),score=n=>best[n]/lifts[n][0];
+if(have.length>1)have.forEach(n=>{const rest=have.filter(x=>x!==n),r=score(n)/(rest.reduce((s,x)=>s+score(x),0)/rest.length),[,name,muscle]=lifts[n];
+if(r<.8)out.push(`Your ${name} is low compared with your other lifts. Your ${muscle} may be the weak link, though technique could also explain it.`);
+if(r>1.25)out.push(`Your ${name} is strong compared with your other lifts, so your ${muscle} look like a strength.`)});
+const split=d=>{const e=[...data].reverse().find(e=>e.type==='Erg'&&e.kind==='Hard'&&new RegExp('^\\s*(1\\s*x\\s*)?('+d+'k|'+d+'000\\s*m?)\\s*$','i').test(e.piece)),m=e&&/(\d):(\d\d(\.\d)?)/.exec(e.split);return m?m[1]*60+ +m[2]:0};
+const a=split(2),b=split(5);
+if(a&&b)out.push(b-a>10?'Your 5k drops off more than expected from your 2k. Steady aerobic work is the thing to build.':b-a<3?'Your 5k is very close to your 2k. There’s probably more speed in your 2k: try short, fast intervals.':'Your 2k and 5k splits are well matched.');
+out.push(['Pacing: hold your target split for the first 500m, even when you feel fresh.','UT2 should feel easy enough to talk in short sentences.','Push with your legs before your back opens.','Sleep is part of training.'][new Date().getDate()%4]);
+if(out.length<3)out.push('Log deadlifts, squats, and single 2k and 5k tests to unlock strength and erg comparisons.');
+return out}
+function predict(){const base=[];
+data.forEach(e=>{if(e.type!=='Erg'||e.kind!=='Hard'||ago(e.date)>84)return;
+const p=/^\s*(?:1\s*x\s*)?(\d+(?:\.\d+)?)\s*(mins?|km|k|m)?\s*(?:row)?\s*$/i.exec(e.piece||''),t=/(\d):(\d\d(?:\.\d)?)/.exec(e.split||'');if(!p||!t)return;
+const sp=t[1]*60+ +t[2],u=(p[2]||'m').toLowerCase(),d=u.startsWith('min')?p[1]*60/sp*500:u[0]==='k'?p[1]*1000:+p[1];if(d<1000)return;
+const free=d<=2000?30:28;base.push(sp-5*Math.log2(d/2000)-(e.rate?Math.max(0,free-e.rate)*.7:0))});
+if(!base.length)return '<p>Log a hard, single-piece erg (such as 2000m or 30 min) with its split to unlock these.</p>';
+const b=Math.min(...base),f=x=>{x=Math.round(x*10)/10;return Math.floor(x/60)+':'+(x%60).toFixed(1).padStart(4,'0')};
+const row=(n,d,drop)=>{const s=b+5*Math.log2(d/2000)+drop*.7;return `<p>${n}: <b>${f(s)}</b> /500m (${f(s*d/500)})</p>`};
+let s=b+8*.7;for(let i=0;i<5;i++)s=b+5*Math.log2(1800/s*500/2000)+8*.7;
+return row('2k free rate',2000,0)+row('2k rate 24',2000,6)+row('5k free rate',5000,0)+row('5k rate 26',5000,2)+`<p>30 min rate 20: <b>${f(s)}</b> /500m (about ${Math.round(1800/s*500)}m)</p><p class="mute">Rough estimates from your best single hard piece in the last 12 weeks. Not a target you must hit.</p>`}
+const db=()=>new Promise((ok,no)=>{const q=indexedDB.open('rowvideos',1);q.onupgradeneeded=()=>q.result.createObjectStore('v',{autoIncrement:true});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+async function tx(mode,fn){const d=await db();return new Promise((ok,no)=>{const t=d.transaction('v',mode),r=fn(t.objectStore('v'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})}
+let urls=[];
+async function videos(){try{const all=await tx('readonly',s=>s.getAll()),keys=await tx('readonly',s=>s.getAllKeys()),box=$('#vids');urls.forEach(URL.revokeObjectURL);urls=[];box.textContent=all.length?'':'No videos yet.';
+all.map((v,i)=>[v,keys[i]]).reverse().forEach(([v,k])=>{const p=document.createElement('p'),el=document.createElement('video'),b=document.createElement('button');let sure;el.controls=true;el.playsInline=true;el.preload='metadata';el.style.width='100%';el.src=URL.createObjectURL(v.file);urls.push(el.src);b.textContent='Delete';b.onclick=async()=>{if(!sure){sure=1;b.textContent='Sure?';return}await tx('readwrite',s=>s.delete(k));videos()};p.append(v.date+' '+v.name,el,b);box.append(p)})}catch(e){$('#vidMsg').textContent='This browser could not open your videos.'}}
+$('#vid').onchange=async ev=>{const file=ev.target.files[0];if(!file)return;$('#vidMsg').textContent='Saving…';try{await tx('readwrite',s=>s.add({file,name:file.name,date:iso()}));$('#vidMsg').textContent='Saved.';videos()}catch(e){$('#vidMsg').textContent='Could not save. The video may be too big: try a shorter clip.'}ev.target.value=''};
+let failed=false;
+function store(){try{localStorage.setItem(KEY,JSON.stringify(data));failed=false}catch(e){failed=true}}
+function sync(){const f=$('#f'),k=f.elements.kind?.value;
+if(tab==='Water')$('#WaterBox').hidden=k!=='Work';
+if(tab==='Erg')$('#rateBox').hidden=k!=='Hard';
+if($('#coreBox'))$('#coreBox').hidden=!f.elements.core.checked;
+}
+function show(t){tab=t;$('#tips').hidden=t!=='Home';$('#f').hidden=t==='Home'||t==='Footage';$('#footage').hidden=t!=='Footage';$('#logbox').hidden=t==='Footage';if(t==='Footage')videos();
+document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===t));
+if(t==='Home'||t==='Footage'){$('#f').innerHTML='';return}
+$('#f').innerHTML=`<h2>${t==='Morning'?'Morning check-in':'Log '+t.toLowerCase()}</h2>`+inp('date','Date',`type="date" value="${iso()}" max="${iso()}" required`)+forms[t]+'<button class="save">Save entry</button><p id="done" role="status"></p>';
+if($('#add'))$('#add').onclick=()=>$('#rows').insertAdjacentHTML('beforeend',`<div class="row">${rows[tab]()}</div>`);
+sync()}
+['Home',...Object.keys(forms),'Footage'].forEach(t=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{show(t);scrollTo(0,0)};$('nav').append(b)});
+$('#f').oninput=$('#f').onchange=sync;
+$('#f').onsubmit=ev=>{ev.preventDefault();
+const e={type:tab,...Object.fromEntries(new FormData(ev.target))};
+e.rows=[...document.querySelectorAll('.row')].map(r=>Object.fromEntries([...r.children].map(i=>[i.dataset.k,i.value]))).filter(r=>Object.values(r).some(Boolean));
+data.push(e);store();show(tab);draw();$('#done').textContent=failed?'Could not save on this device.':'Saved.'};
+show(tab);draw();
+</script>
