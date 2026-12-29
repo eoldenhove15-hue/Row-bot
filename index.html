@@ -34,13 +34,14 @@ nav button{flex:1;padding:.6rem 0;font-size:.72rem}
 #tips p{border-bottom:1px solid var(--line);padding-bottom:.7rem}
 li{display:flex;justify-content:space-between;align-items:start;gap:.5rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
 ul{list-style:none;margin:0;padding:0}
+.month>summary{font-family:'Young Serif',Georgia,serif;padding:.6rem 0;cursor:pointer}.entry{border-bottom:1px solid var(--line);padding:.55rem 0}.entry summary{cursor:pointer}.entry p{color:var(--mute);margin:.4rem 0}
 .mute{color:var(--mute)}.flag{color:var(--flag);font-weight:600}
 [hidden]{display:none!important}
 </style>
 <main>
 <header><h2>Last 7 days</h2><div id="stats" aria-live="polite"></div></header>
 <p id="msg"></p>
-<section id="tips"><div id="chart"></div><h2>Coach’s notes</h2><div id="notes"></div><h2>Erg predictions</h2><div id="pred"></div><label>Import a Concept2 or Garmin CSV file<input type="file" id="imp" accept=".csv,text/csv"></label><p id="impMsg" role="status" class="mute">Imports count as UT2 until you tap “Make hard”.</p></section>
+<section id="tips"><div id="chart"></div><h2>Coach’s notes</h2><div id="notes"></div><h2>Erg predictions</h2><div id="pred"></div><label>Import a Concept2 or Garmin CSV file<input type="file" id="imp" accept=".csv,text/csv"></label><p id="impMsg" role="status" class="mute">Imports count as UT2 unless the file says hard.</p></section>
 <form id="f"></form>
 <section id="footage" hidden><h2>Water footage</h2><label>Add a video<input type="file" id="vid" accept="video/*"></label><p id="vidMsg" role="status" class="mute">Videos stay on this phone, in this browser. Keep the originals too.</p><div id="vids"></div></section>
 <section id="logbox"><h2>Your log</h2><ul id="list"></ul></section>
@@ -48,7 +49,7 @@ ul{list-style:none;margin:0;padding:0}
 </main>
 <nav></nav>
 <script>
-const KEY='rowlog';let data=[],tab='Home';
+const KEY='rowlog';let data=[],tab='Home',editing=null;
 try{data=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
 const $=s=>document.querySelector(s);
 const iso=(d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -56,7 +57,7 @@ const ago=s=>Math.round((new Date(iso())-new Date(s))/864e5);
 const inp=(n,l,x='')=>`<label>${l}<input name="${n}" ${x}></label>`;
 const sel=(n,l,o)=>`<label>${l}<select name="${n}">${o.map(v=>`<option>${v}</option>`).join('')}</select></label>`;
 const tick=(n,l)=>`<label><input type="checkbox" name="${n}"> ${l}</label>`;
-const feel=sel('effort','How hard did it feel? (1 to 10)',[1,2,3,4,5,6,7,8,9,10])+inp('note','How did it feel?');
+const feel=sel('effort','How hard did it feel? (1 to 10)',['',1,2,3,4,5,6,7,8,9,10])+inp('note','How did it feel?');
 const core=tick('core','Did core')+`<div id="coreBox" hidden>${inp('coreMins','Core minutes','type="number" min="1" inputmode="numeric"')}</div>`;
 const cell=(k,p,c='')=>`<input data-k="${k}" placeholder="${p}" aria-label="${p}" class="${c}">`;
 const rows={Water:()=>cell('sets','Sets')+cell('piece','Distance or time')+cell('rate','Rate'),
@@ -90,10 +91,19 @@ $('#chart').innerHTML=charts(t);
 $('#notes').innerHTML=coach(w,old).map(x=>`<p>${x}</p>`).join('');
 const ul=$('#list'),stars=pbs();ul.textContent=data.length?'':'Nothing yet. Save your first entry above.';
 data.filter(e=>training(e)||e.type==='Morning').reverse().sort((a,b)=>b.date.localeCompare(a.date)).forEach(e=>{
-const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');let sure;
-s.textContent=(stars.has(e)?'⭐ PB! ':'')+e.date.split('-').reverse().join('/')+' '+text(e)+(training(e)?`${e.hr?', HR '+e.hr:''}${e.effort?'. Effort '+e.effort:''}${e.core?', core '+(e.coreMins||'?')+' min':''}. ${e.note||''}`:'');
-b.textContent='Delete';b.onclick=()=>{if(!sure){sure=1;b.textContent='Sure?';return}data.splice(data.indexOf(e),1);store();draw()};
-li.append(s,b);if(e.imp&&e.type!=='Other'){const h=document.createElement('button');h.textContent=isHard(e)?'Make UT2':'Make hard';h.onclick=()=>{e.kind=isHard(e)?'UT2':e.type==='Erg'?'Hard':'Work';if(e.type==='Water')e.rows=e.rows||[];store();draw()};li.append(h)}ul.append(li)})}
+const m=e.date.slice(0,7);let g=ul.querySelector('[data-m="'+m+'"]');
+if(!g){g=document.createElement('details');g.className='month';g.dataset.m=m;g.open=!ul.querySelector('.month');const h=document.createElement('summary');h.textContent=new Date(e.date).toLocaleDateString('en-GB',{month:'long',year:'numeric'});g.append(h);ul.append(g)}
+const d=document.createElement('details'),h=document.createElement('summary'),p=document.createElement('p');d.className='entry';
+h.textContent=(stars.has(e)?'⭐ ':'')+Number(e.date.slice(8))+' · '+(e.type==='Erg'?e.piece+' · '+(e.split||''):e.type==='Water'?e.boat+' · '+e.km+' km':e.type==='Morning'?'Check-in':e.type==='Gym'?'Gym':e.kind||e.type);
+p.textContent=(stars.has(e)?'PB! ':'')+text(e)+(training(e)?`${e.hr?', HR '+e.hr:''}${e.effort?'. Effort '+e.effort:''}${e.core?', core '+(e.coreMins||'?')+' min':''}. ${e.note||''}`:'');
+d.append(h,p);
+if(forms[e.type]){const x=document.createElement('button');x.textContent='Edit';x.onclick=()=>edit(e);d.append(x,' ')}
+const b=document.createElement('button');let sure;b.textContent='Delete';b.onclick=()=>{if(!sure){sure=1;b.textContent='Sure?';return}data.splice(data.indexOf(e),1);store();draw()};
+d.append(b);g.append(d)})}
+function edit(e){show(e.type);editing=e;const f=$('#f');
+if($('#rows')&&e.rows&&e.rows.length){$('#rows').innerHTML=e.rows.map(()=>`<div class="row">${rows[e.type]()}</div>`).join('');document.querySelectorAll('.row').forEach((r,i)=>[...r.children].forEach(c=>c.value=e.rows[i][c.dataset.k]||''))}
+for(const k in e){const c=f.elements[k];if(!c||k==='rows')continue;if(c.type==='checkbox')c.checked=!!e[k];else c.value=e[k]??''}
+sync();f.querySelector('h2').textContent='Edit entry';f.querySelector('.save').textContent='Save changes';scrollTo(0,0);f.scrollIntoView()}
 function csv(t){const out=[[]];let c='',q=false;for(let i=0;i<t.length;i++){const x=t[i];if(q){if(x!=='"')c+=x;else if(t[i+1]==='"'){c+='"';i++}else q=false}else if(x==='"')q=true;else if(x===','){out.at(-1).push(c);c=''}else if(x==='\n'){out.at(-1).push(c.replace(/\r$/,''));out.push([]);c=''}else c+=x}out.at(-1).push(c);return out}
 $('#imp').onchange=async ev=>{const file=ev.target.files[0];if(!file)return;const [head,...body]=csv((await file.text()).replace(/^\uFEFF/,''));let n=0;
 body.forEach(r=>{const o=Object.fromEntries(head.map((h,i)=>[h.trim(),(r[i]||'').trim()])),date=(o.Date||'').slice(0,10);if(!/^\d{4}-\d\d-\d\d$/.test(date))return;
@@ -102,9 +112,9 @@ if(o.Type){const i=data.findIndex(e=>e.imp&&e.date===date&&e.km===+o['Work Dista
 if('Work Distance' in o){const m=+o['Work Distance'];e={type:'Erg',kind:o.Type||'UT2',piece:+o['Rest Time (Seconds)']?o.Description:m+'m',km:m/1000,split:o.Pace,rate:o['Stroke Rate/Cadence'],hr:o['Avg Heart Rate'],rows:[]}}
 else if('Activity Type' in o){let d=parseFloat((o.Distance||'').replace(/,/g,''))||0;if(d>100)d/=1000;const a=o['Activity Type'],hr=o['Avg HR'];e=/indoor row/i.test(a)?{type:'Erg',kind:'UT2',piece:Math.round(d*1000)+'m',km:d,hr,rows:[]}:/row/i.test(a)?{type:'Water',kind:'UT2',boat:'Boat not set',km:d,hr,rows:[]}:{type:'Other',kind:a,hr}}
 if(e){data.push({...e,date,imp:id});n++}});
-store();draw();$('#impMsg').textContent=failed?'Could not save on this device.':n?`Imported ${n} sessions. Check the distances, and mark the hard ones.`:'No new sessions found in that file.';ev.target.value=''};
+store();draw();$('#impMsg').textContent=failed?'Could not save on this device.':n?`Imported ${n} sessions. Check the distances, and use Edit to mark hard ones.`:'No new sessions found in that file.';ev.target.value=''};
 function dist(s){const m=/(?:(\d+)\s*x\s*)?(\d+(?:\.\d+)?)\s*(km|k|m)\b/i.exec(s||'');return m?(m[1]||1)*(m[3].toLowerCase()==='m'?m[2]/1000:+m[2]):0}
-function kmOf(e){return +e.km||(e.type==='Erg'?dist(e.piece):0)}
+function kmOf(e){const k=+e.km||(e.type==='Erg'?dist(e.piece):0);return k>100?k/1000:k}
 function isHard(e){return e.kind==='Hard'||e.kind==='Work'}
 function coach(w,old){const out=[],mins=a=>a.reduce((s,e)=>s+(e.core?+e.coreMins||0:0),0);
 if(w.length)out.push(`You’ve logged ${w.length} sessions this week. ${mins(w)>mins(old)/3?'Core is up on usual, nice.':'Core could use attention: try adding 10 minutes after one session.'}`);
@@ -152,7 +162,7 @@ if(tab==='Water')$('#WaterBox').hidden=k!=='Work';
 if(tab==='Erg')$('#rateBox').hidden=k!=='Hard';
 if($('#coreBox'))$('#coreBox').hidden=!f.elements.core.checked;
 }
-function show(t){tab=t;$('#tips').hidden=t!=='Home';$('#f').hidden=t==='Home'||t==='Footage';$('#footage').hidden=t!=='Footage';$('#logbox').hidden=t==='Footage';if(t==='Footage')videos();
+function show(t){tab=t;editing=null;$('#tips').hidden=t!=='Home';$('#f').hidden=t==='Home'||t==='Footage';$('#footage').hidden=t!=='Footage';$('#logbox').hidden=t==='Footage';if(t==='Footage')videos();
 document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===t));
 if(t==='Home'||t==='Footage'){$('#f').innerHTML='';return}
 $('#f').innerHTML=`<h2>${t==='Morning'?'Morning check-in':'Log '+t.toLowerCase()}</h2>`+inp('date','Date',`type="date" value="${iso()}" max="${iso()}" required`)+forms[t]+'<button class="save">Save entry</button><p id="done" role="status"></p>';
@@ -163,6 +173,6 @@ $('#f').oninput=$('#f').onchange=sync;
 $('#f').onsubmit=ev=>{ev.preventDefault();
 const e={type:tab,...Object.fromEntries(new FormData(ev.target))};
 e.rows=[...document.querySelectorAll('.row')].map(r=>Object.fromEntries([...r.children].map(i=>[i.dataset.k,i.value]))).filter(r=>Object.values(r).some(Boolean));
-data.push(e);store();show(tab);draw();$('#done').textContent=failed?'Could not save on this device.':'Saved.'};
+if(editing){const old={...editing};delete old.core;delete old.tech;data[data.indexOf(editing)]={...old,...e}}else data.push(e);store();show(tab);draw();$('#done').textContent=failed?'Could not save on this device.':'Saved.'};
 show(tab);draw();
 </script>
