@@ -70,7 +70,7 @@ Other:inp('kind','Activity','value="Ballet" required')+inp('mins','Minutes','typ
 Morning:['sleep:Sleep quality (5 is great)','sore:Soreness (5 is very sore)','energy:Energy (5 is high)'].map(s=>sel(...s.split(':'),[3,1,2,4,5])).join('')+sel('ill','Any illness?',['No','Cold','Chest or flu','Stomach bug','Other'])};
 function text(e){const k=e.type;
 if(k==='Water')return `${e.boat}, ${e.km} km, ${e.kind}${e.kind==='Work'?' ('+e.rows.map(r=>`${r.sets} x ${r.piece} r${r.rate}`).join('; ')+')':''}${e.tech?', tech':''}`;
-if(k==='Erg')return `${e.kind} erg: ${e.piece}, rest ${e.rest||'none'}, split ${e.split||'?'}${e.kind==='Hard'&&e.rate?', r'+e.rate:''}`;
+if(k==='Erg')return `${e.kind} erg: ${e.piece}, ${e.imp&&!e.rest?'':'rest '+(e.rest||'none')+', '}split ${e.split||'?'}${e.kind==='Hard'&&e.rate?', r'+e.rate:''}`;
 if(k==='Gym')return 'Gym: '+e.rows.map(r=>`${r.ex} ${r.sets}x${r.reps} ${r.kg?r.kg+'kg':''}`).join('; ');
 if(k==='Morning')return `Morning: sleep ${e.sleep}, soreness ${e.sore}, energy ${e.energy}${e.ill&&e.ill!=='No'?', ill: '+e.ill:''}`;
 return `${e.kind||k} ${e.mins||''} ${e.mins?'min':''}`}
@@ -89,16 +89,17 @@ $('#pred').innerHTML=predict();
 $('#chart').innerHTML=charts(t);
 $('#notes').innerHTML=coach(w,old).map(x=>`<p>${x}</p>`).join('');
 const ul=$('#list'),stars=pbs();ul.textContent=data.length?'':'Nothing yet. Save your first entry above.';
-data.filter(e=>training(e)||e.type==='Morning').reverse().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30).forEach(e=>{
+data.filter(e=>training(e)||e.type==='Morning').reverse().sort((a,b)=>b.date.localeCompare(a.date)).forEach(e=>{
 const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('button');let sure;
-s.textContent=(stars.has(e)?'⭐ PB! ':'')+e.date.slice(5).split('-').reverse().join('/')+' '+text(e)+(training(e)?`${e.hr?', HR '+e.hr:''}${e.effort?'. Effort '+e.effort:''}${e.core?', core '+(e.coreMins||'?')+' min':''}. ${e.note||''}`:'');
+s.textContent=(stars.has(e)?'⭐ PB! ':'')+e.date.split('-').reverse().join('/')+' '+text(e)+(training(e)?`${e.hr?', HR '+e.hr:''}${e.effort?'. Effort '+e.effort:''}${e.core?', core '+(e.coreMins||'?')+' min':''}. ${e.note||''}`:'');
 b.textContent='Delete';b.onclick=()=>{if(!sure){sure=1;b.textContent='Sure?';return}data.splice(data.indexOf(e),1);store();draw()};
 li.append(s,b);if(e.imp&&e.type!=='Other'){const h=document.createElement('button');h.textContent=isHard(e)?'Make UT2':'Make hard';h.onclick=()=>{e.kind=isHard(e)?'UT2':e.type==='Erg'?'Hard':'Work';if(e.type==='Water')e.rows=e.rows||[];store();draw()};li.append(h)}ul.append(li)})}
 function csv(t){const out=[[]];let c='',q=false;for(let i=0;i<t.length;i++){const x=t[i];if(q){if(x!=='"')c+=x;else if(t[i+1]==='"'){c+='"';i++}else q=false}else if(x==='"')q=true;else if(x===','){out.at(-1).push(c);c=''}else if(x==='\n'){out.at(-1).push(c.replace(/\r$/,''));out.push([]);c=''}else c+=x}out.at(-1).push(c);return out}
 $('#imp').onchange=async ev=>{const file=ev.target.files[0];if(!file)return;const [head,...body]=csv((await file.text()).replace(/^\uFEFF/,''));let n=0;
 body.forEach(r=>{const o=Object.fromEntries(head.map((h,i)=>[h.trim(),(r[i]||'').trim()])),date=(o.Date||'').slice(0,10);if(!/^\d{4}-\d\d-\d\d$/.test(date))return;
-const id=r.join('|');if(data.some(e=>e.imp===id))return;let e;
-if('Work Distance' in o){const m=+o['Work Distance'];e={type:'Erg',kind:'UT2',piece:+o['Rest Time (Seconds)']?o.Description:m+'m',km:m/1000,split:o.Pace,rate:o['Stroke Rate/Cadence'],hr:o['Avg Heart Rate'],rows:[]}}
+const id=r.join('|');if(data.some(e=>e.imp===id))return;
+if(o.Type){const i=data.findIndex(e=>e.imp&&e.date===date&&e.km===+o['Work Distance']/1000);if(i>=0)data.splice(i,1)}let e;
+if('Work Distance' in o){const m=+o['Work Distance'];e={type:'Erg',kind:o.Type||'UT2',piece:+o['Rest Time (Seconds)']?o.Description:m+'m',km:m/1000,split:o.Pace,rate:o['Stroke Rate/Cadence'],hr:o['Avg Heart Rate'],rows:[]}}
 else if('Activity Type' in o){let d=parseFloat((o.Distance||'').replace(/,/g,''))||0;if(d>100)d/=1000;const a=o['Activity Type'],hr=o['Avg HR'];e=/indoor row/i.test(a)?{type:'Erg',kind:'UT2',piece:Math.round(d*1000)+'m',km:d,hr,rows:[]}:/row/i.test(a)?{type:'Water',kind:'UT2',boat:'Boat not set',km:d,hr,rows:[]}:{type:'Other',kind:a,hr}}
 if(e){data.push({...e,date,imp:id});n++}});
 store();draw();$('#impMsg').textContent=failed?'Could not save on this device.':n?`Imported ${n} sessions. Check the distances, and mark the hard ones.`:'No new sessions found in that file.';ev.target.value=''};
@@ -114,7 +115,7 @@ const have=Object.keys(lifts).filter(n=>best[n]),score=n=>best[n]/lifts[n][0];
 if(have.length>1)have.forEach(n=>{const rest=have.filter(x=>x!==n),r=score(n)/(rest.reduce((s,x)=>s+score(x),0)/rest.length),[,name,muscle]=lifts[n];
 if(r<.8)out.push(`Your ${name} is low compared with your other lifts. Your ${muscle} may be the weak link, though technique could also explain it.`);
 if(r>1.25)out.push(`Your ${name} is strong compared with your other lifts, so your ${muscle} look like a strength.`)});
-const split=d=>{const e=[...data].reverse().find(e=>e.type==='Erg'&&e.kind==='Hard'&&new RegExp('^\\s*(1\\s*x\\s*)?('+d+'k|'+d+'000\\s*m?)\\s*$','i').test(e.piece)),m=e&&/(\d):(\d\d(\.\d)?)/.exec(e.split);return m?m[1]*60+ +m[2]:0};
+const split=d=>{const e=data.filter(e=>e.type==='Erg'&&e.kind==='Hard'&&new RegExp('^\\s*(1\\s*x\\s*)?('+d+'k|'+d+'000\\s*m?)\\s*$','i').test(e.piece)).sort((x,y)=>String(x.split).localeCompare(String(y.split)))[0],m=e&&/(\d):(\d\d(\.\d)?)/.exec(e.split);return m?m[1]*60+ +m[2]:0};
 const a=split(2),b=split(5);
 if(a&&b)out.push(b-a>10?'Your 5k drops off more than expected from your 2k. Steady aerobic work is the thing to build.':b-a<3?'Your 5k is very close to your 2k. There’s probably more speed in your 2k: try short, fast intervals.':'Your 2k and 5k splits are well matched.');
 out.push(['Pacing: hold your target split for the first 500m, even when you feel fresh.','UT2 should feel easy enough to talk in short sentences.','Push with your legs before your back opens.','Sleep is part of training.'][new Date().getDate()%4]);
